@@ -15,7 +15,7 @@
 // still circling the house). Specific, vivid, and nothing like the
 // thumb/cat/phone-died excuses that fill the field.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const EXCUSE =
@@ -53,6 +53,19 @@ function checkLine(line: string): void {
   if (line.includes("\n") || line.includes("\r")) {
     throw new Error("Excuse must be a single line.");
   }
+  // Control characters (U+0000–U+001F, U+007F) are invisible in most
+  // editors yet still count toward the gate's 280-character cap and
+  // can corrupt the judge's display of the line — a stray tab or
+  // escape pasted in with the text would otherwise slip through the
+  // newline check above. Reject the whole range explicitly.
+  for (const ch of line) {
+    const code = ch.codePointAt(0) ?? 0;
+    if ((code >= 0x00 && code <= 0x1f) || code === 0x7f) {
+      throw new Error(
+        `Excuse must not contain control characters (found U+${code.toString(16).padStart(4, "0").toUpperCase()}).`,
+      );
+    }
+  }
 }
 
 async function main(): Promise<void> {
@@ -63,6 +76,16 @@ async function main(): Promise<void> {
 
   await mkdir(outputDir, { recursive: true });
   await writeFile(outputPath, EXCUSE, "utf8");
+  // Read the file back and verify what actually landed on disk is
+  // byte-for-byte the validated line — no trailing newline added by
+  // the writer, no encoding surprise. A write that silently changed
+  // the text must fail loudly instead of reaching the judge.
+  const written = await readFile(outputPath, "utf8");
+  if (written !== EXCUSE) {
+    throw new Error(
+      `Written entry differs from the validated excuse (${written.length} characters on disk vs ${EXCUSE.length} expected).`,
+    );
+  }
   console.log(`Wrote ${EXCUSE.length} characters to ${outputPath}`);
 }
 
